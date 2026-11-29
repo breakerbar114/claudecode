@@ -181,7 +181,11 @@ export function DealFinder({ prefs, setPrefs, market, keys, hosted, status, onOp
         </p>
         {zips.length > 0 ? (
           <div className="redfin-links">
-            <span className="muted small">Open the matching Redfin search (≤ ${Math.round(searchCeiling(prefs) / 1000)}k, {prefs.search.minBeds}+ beds), tap “Download All” at the bottom of the list, then import the file here:</span>
+            <span className="muted small">
+              Open the matching Redfin search (≤ ${Math.round(searchCeiling(prefs) / 1000)}k, {prefs.search.minBeds}+ beds) <b>on a computer</b>: Redfin only offers “Download All” on its desktop website, not in its app or phone site.
+              Scroll to the bottom of the results list and click <b>Download All</b> (under the page numbers; sign in to Redfin if it asks), then import the file here.
+              Some areas don't allow downloads. On your phone, use Redfin alerts instead.
+            </span>
             {zips.map((z) => (
               <a key={z} href={redfinSearchUrl(z, prefs)} target="_blank" rel="noreferrer">Redfin {z} ↗</a>
             ))}
