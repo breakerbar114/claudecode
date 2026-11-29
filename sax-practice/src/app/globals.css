@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+/*
+  Our colour palette. Each colour gets a name (like "brass") so we can write
+  classes such as text-brass or bg-surface anywhere in the app.
+  Change a value here and the whole app updates.
+*/
+:root {
+  --bg: #fbf8f1;
+  --surface: #ffffff;
+  --ink: #1f1a14;
+  --muted: #6b6257;
+  --line: #e8e1d3;
+  --brass: #b8860b;
+}
+
+/* Dark mode: used automatically when the phone is set to dark mode. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14110d;
+    --surface: #1f1b16;
+    --ink: #f4efe6;
+    --muted: #a89f92;
+    --line: #342d25;
+    --brass: #e0b23a;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brass: var(--brass);
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Stops the grey flash on iPhone when tapping buttons */
+  -webkit-tap-highlight-color: transparent;
+}
