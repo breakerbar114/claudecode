@@ -3,12 +3,13 @@ import { Listing, PriceMemory, fromRedfinCsv, fromRentCast, mergePriceMemory, pr
 import { Prefs, deployable } from "../lib/prefs";
 import { Market, Screened, StrategyFit, screenAll } from "../lib/screen";
 import { sampleMarket } from "../lib/sample";
-import { Keys, scanArea, store } from "../lib/api";
+import { Keys, ServerStatus, fetchAlertEmails, scanArea, store } from "../lib/api";
+import { AlertFeed, feedToListings, mergeAlerts, parseAlertEmail, parsePastedAlert, redfinSearchUrl, searchCeiling, zipsIn } from "../lib/redfin";
 import { money } from "../lib/model";
 
 interface Scan {
   label: string;
-  source: "rentcast" | "redfin" | "sample";
+  source: "rentcast" | "redfin" | "alerts" | "sample";
   at: string;
   listings: Listing[];
   rentals: Listing[];
@@ -26,7 +27,8 @@ const FILTERS: [Filter, string][] = [
   ["all", "Everything"],
 ];
 
-export function DealFinder({ prefs, setPrefs, market, keys, hosted, onOpen }: {
+export function DealFinder({ prefs, setPrefs, market, keys, hosted, status, onOpen }: {
+  status: ServerStatus | null;
   prefs: Prefs;
   setPrefs: (f: (p: Prefs) => Prefs) => void;
   market: Market;
@@ -43,6 +45,52 @@ export function DealFinder({ prefs, setPrefs, market, keys, hosted, onOpen }: {
   const [open, setOpen] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasted, setPasted] = useState("");
+  const [note, setNote] = useState("");
+
+  /** Redfin alerts pile up in one feed; each new alert adds a price point, so drops show over time. */
+  const showAlerts = (feed: AlertFeed, msg: string) => {
+    store.set("uw:alertFeed", feed);
+    const listings = feedToListings(feed);
+    // Rental comps: reuse the last RentCast scan if there was one.
+    const prev = store.get<Scan | null>("uw:scan", null);
+    const rentals = prev?.rentals?.length ? prev.rentals : scan?.rentals ?? [];
+    keep({ label: `Redfin alerts · ${listings.length} homes`, source: "alerts", at: new Date().toISOString(), listings, rentals });
+    setNote(msg);
+  };
+
+  async function importGmail() {
+    setLoading(true);
+    setError("");
+    setNote("");
+    try {
+      const { emails, days } = await fetchAlertEmails(45);
+      const items = emails.flatMap((e) => parseAlertEmail(e));
+      const unread = emails.filter((e) => parseAlertEmail(e).length === 0).length;
+      const feed = mergeAlerts(store.get<AlertFeed>("uw:alertFeed", {}), items);
+      showAlerts(feed, `Read ${emails.length} Redfin emails from the last ${days} days: ${items.length} home updates${unread ? `, ${unread} email${unread > 1 ? "s" : ""} with no homes in ${unread > 1 ? "them" : "it"} (sold/pending notices, newsletters)` : ""}.`);
+    } catch (err) {
+      setError(String((err as Error).message || err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function importPasted() {
+    const items = parsePastedAlert(pasted);
+    if (!items.length) {
+      setError("Couldn't find any homes in that text. In Gmail, open the alert, tap ⋮ → “Show original” → “Copy to clipboard”, and paste that.");
+      return;
+    }
+    setError("");
+    const feed = mergeAlerts(store.get<AlertFeed>("uw:alertFeed", {}), items);
+    showAlerts(feed, `Added ${items.length} home${items.length > 1 ? "s" : ""} from the pasted alert.`);
+    setPasted("");
+    setPasteOpen(false);
+  }
+
+  const zips = zipsIn(area || prefs.search.area);
 
   const keep = (s: Scan) => {
     setScan(s);
@@ -119,6 +167,8 @@ export function DealFinder({ prefs, setPrefs, market, keys, hosted, onOpen }: {
           <button type="submit" disabled={loading || hosted}>{loading ? "Scanning…" : "Scan listings"}</button>
         </form>
         <div className="finder-alt">
+          {!hosted && status?.gmail && <button className="ghost" onClick={importGmail} disabled={loading}>Read Gmail alerts</button>}
+          <button className="ghost" onClick={() => setPasteOpen((v) => !v)} aria-expanded={pasteOpen}>Paste an alert</button>
           <button className="ghost" onClick={() => fileRef.current?.click()}>Import Redfin CSV</button>
           <button className="ghost" onClick={() => keep({ label: "Sample market", source: "sample", at: new Date().toISOString(), ...sampleMarket() })}>Try sample market</button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => e.target.files?.[0] && importCsv(e.target.files[0])} />
@@ -129,6 +179,29 @@ export function DealFinder({ prefs, setPrefs, market, keys, hosted, onOpen }: {
             ? " Live scans need the installed app. Here, import a Redfin CSV: run a search on redfin.com, scroll to the bottom of the list and tap “Download All”."
             : " A scan uses 2 RentCast calls and is reused for 24 hours."}
         </p>
+        {zips.length > 0 ? (
+          <div className="redfin-links">
+            <span className="muted small">Open the matching Redfin search (≤ ${Math.round(searchCeiling(prefs) / 1000)}k, {prefs.search.minBeds}+ beds), tap “Download All” at the bottom of the list, then import the file here:</span>
+            {zips.map((z) => (
+              <a key={z} href={redfinSearchUrl(z, prefs)} target="_blank" rel="noreferrer">Redfin {z} ↗</a>
+            ))}
+          </div>
+        ) : (
+          <p className="muted small">Enter zip codes (several are fine: “45402, 45410”) to get one-tap Redfin searches built from your buy box.</p>
+        )}
+        {pasteOpen && (
+          <div className="paste-box">
+            <label htmlFor="paste-alert" className="muted small">
+              In Gmail, open a Redfin alert → ⋮ → <b>Show original</b> → <b>Copy to clipboard</b>, then paste here. Copying the email's text works too, but may miss some homes.
+            </label>
+            <textarea id="paste-alert" rows={5} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="Paste the alert email" />
+            <div><button className="primary" onClick={importPasted} disabled={!pasted.trim()}>Read alert</button></div>
+          </div>
+        )}
+        {!hosted && status && !status.gmail && (
+          <p className="muted small">To read Redfin alerts from Gmail automatically, add GMAIL_USER and GMAIL_APP_PASSWORD on the server (see README).</p>
+        )}
+        {note && <div className="banner info">{note}</div>}
         {error && <div className="banner bad">{error}</div>}
       </section>
 
@@ -145,7 +218,7 @@ export function DealFinder({ prefs, setPrefs, market, keys, hosted, onOpen }: {
             <div>
               <b>{scan.label}</b>
               {scan.source === "sample" && <span className="chip chip-default">Sample data</span>}
-              <span className="muted small"> · {screened.summary.total} listings · {scan.rentals.length} rentals for comps · {scan.source === "redfin" ? "Redfin import" : scan.source === "rentcast" ? "RentCast" : "made-up"} · {new Date(scan.at).toLocaleDateString()}</span>
+              <span className="muted small"> · {screened.summary.total} listings · {scan.rentals.length} rentals for comps · {scan.source === "redfin" ? "Redfin import" : scan.source === "alerts" ? "Redfin email alerts" : scan.source === "rentcast" ? "RentCast" : "made-up"} · {new Date(scan.at).toLocaleDateString()}</span>
             </div>
             <div className="finder-counts">
               <span className="count good">{screened.summary.works} work at asking</span>
@@ -158,7 +231,7 @@ export function DealFinder({ prefs, setPrefs, market, keys, hosted, onOpen }: {
                 <li><button className="link" onClick={() => setFilter("all")}>Show everything</button></li>
               </ul>
             )}
-            {scan.source === "redfin" && !scan.rentals.length && (
+            {(scan.source === "redfin" || scan.source === "alerts") && !scan.rentals.length && (
               <p className="banner warn">No rental comps in a Redfin import, so rent is estimated at ${prefs.rentPerSqft.toFixed(2)}/sqft (change it in My buy box). Scan the same area once with RentCast for real rent comps.</p>
             )}
           </section>

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { STATE_TAX_RATE, STATE_INS_RATE, NON_HOMESTEAD_UPLIFT } from "./stateData.mjs";
 import { installAuth, authEnabled } from "./auth.mjs";
+import { gmailConfigured, fetchRedfinAlerts } from "./gmail.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -192,9 +193,27 @@ installAuth(app, express);
 
 // What the server is set up with, so the app can hide the key settings when they're not needed.
 app.get("/api/status", (_req, res) =>
-  res.json({ rentcast: !!process.env.RENTCAST_API_KEY, census: !!process.env.CENSUS_API_KEY, auth: authEnabled() }),
+  res.json({ rentcast: !!process.env.RENTCAST_API_KEY, census: !!process.env.CENSUS_API_KEY, auth: authEnabled(), gmail: gmailConfigured() }),
 );
 app.get("/api/rates", async (_req, res) => res.json(await rates()));
+
+// ---------- Redfin alert emails from your Gmail (read-only) ----------
+app.get("/api/alerts", async (req, res) => {
+  if (!gmailConfigured()) return res.status(400).json({ error: "Gmail isn't connected. Set GMAIL_USER and GMAIL_APP_PASSWORD on the server." });
+  const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 180);
+  try {
+    res.json({ emails: await fetchRedfinAlerts(days), days, fetchedAt: new Date().toISOString() });
+  } catch (e) {
+    const msg = String(e.responseText || e.message || e);
+    const unreachable = e?.name === "AggregateError" || /ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(msg + (e?.code ?? ""));
+    const hint = unreachable
+      ? "Couldn't reach Gmail (imap.gmail.com:993). Check the server's internet access and try again."
+      : /auth|credential|password|login/i.test(msg)
+      ? "Gmail refused the sign-in. Check GMAIL_USER and that GMAIL_APP_PASSWORD is an app password (not your normal password)."
+      : msg;
+    res.status(502).json({ error: hint });
+  }
+});
 
 // ---------- Market scan: every active for-sale listing + every active rental in an area (2 RentCast calls) ----------
 function areaQuery(area) {

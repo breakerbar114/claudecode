@@ -371,7 +371,7 @@ export default function App() {
         </div>}
       </header>
 
-      {view === "find" && <DealFinder prefs={prefs} setPrefs={setPrefs} market={market} keys={keys} hosted={STATIC} onOpen={openListing} />}
+      {view === "find" && <DealFinder prefs={prefs} setPrefs={setPrefs} market={market} keys={keys} hosted={STATIC} status={status} onOpen={openListing} />}
       {view === "buybox" && <BuyBox prefs={prefs} setPrefs={setPrefs} />}
       {view === "underwrite" && <>
 

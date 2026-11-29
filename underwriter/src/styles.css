@@ -470,3 +470,8 @@ button.count { cursor: pointer; }
 .listing { min-width: 0; }
 .finder-controls > .chips { flex: 1 1 260px; min-width: 0; }
 .finder-bar, .bb-summary, .bb-sec { grid-template-columns: minmax(0, 1fr); }
+.redfin-links { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.redfin-links > span { flex-basis: 100%; }
+.redfin-links a { font-weight: 650; font-size: 13px; padding: 5px 12px; border-radius: 999px; background: var(--accent-soft); text-decoration: none; }
+.paste-box { display: grid; gap: 8px; }
+.paste-box textarea { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font: inherit; font-size: 13px; resize: vertical; }

@@ -25,7 +25,14 @@ npm run build && npm start   # serves app + API on :8787
 - **Verdict**: works at asking, works with up to X% off (your negotiation room), or hidden with the reason counted.
 - **Signals**: price drops and total cut, days listed vs the area, foreclosure / short sale / bank-owned, relisted, priced below the area's $/sqft, plus warnings (HOA rental rules, high HOA, new-build premium, rent too low for the price). Land, manufactured homes, co-ops and age-restricted listings are excluded.
 
-Redfin's CSV has no price history, so the app remembers prices between imports and records drops itself. One tap carries a listing into the full underwrite with the same rent comps, structure and HELOC draw.
+Redfin's CSV has no price history, so the app remembers prices between imports and records drops itself.
+
+**Redfin, without scraping.** Enter zip codes and Find deals shows a one-tap **Redfin search link** per zip, pre-filtered from your buy box (property types, min beds, max price = what your money reaches + your negotiation room). Tap it, tap "Download All", import the file.
+
+**Redfin alert emails.** Save that search on Redfin with instant alerts for new listings and price drops. Then:
+- **Automatic:** set `GMAIL_USER` and `GMAIL_APP_PASSWORD` on the server and tap **Read Gmail alerts**. The server signs in to Gmail over IMAP read-only and fetches only mail from redfin.com from the last 45 days (nothing is marked read, moved or deleted). Make the app password at https://myaccount.google.com/apppasswords (needs 2-Step Verification); revoke it there any time.
+- **Manual / hosted page:** **Paste an alert**: in Gmail, ⋮ → Show original → Copy to clipboard, paste.
+Alerts build up a feed: every price an alert mentions becomes a price point, so drops show up as distress signals. Sold and pending notices are skipped. One tap carries a listing into the full underwrite with the same rent comps, structure and HELOC draw.
 
 ## Put it on your phone (private)
 

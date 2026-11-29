@@ -120,6 +120,7 @@ export interface ServerStatus {
   rentcast: boolean;
   census: boolean;
   auth: boolean;
+  gmail?: boolean;
 }
 
 export async function getStatus(): Promise<ServerStatus | null> {
@@ -147,5 +148,16 @@ export async function scanArea(area: string, keys: Keys, refresh = false): Promi
   }
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || `Scan failed (${r.status})`);
+  return j;
+}
+
+export async function fetchAlertEmails(days = 30): Promise<{ emails: { subject: string; date: string; html?: string; text?: string }[]; days: number }> {
+  const r = await fetch(`/api/alerts?days=${days}`);
+  if (r.status === 401) {
+    location.href = "/login";
+    throw new Error("Signed out. Sign in again.");
+  }
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || `Couldn't read alerts (${r.status})`);
   return j;
 }
