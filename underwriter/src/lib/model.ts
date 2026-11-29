@@ -40,6 +40,9 @@ export interface Deal {
   sellingCostPct: number;
   inflationPct: number; // CPI-U year over year
   riskFreePct: number; // effective Fed funds rate — what idle cash earns in T-bills / money market
+  /** Part of the cash to close borrowed on a HELOC against another property (interest-only). */
+  helocDraw?: number;
+  helocRatePct?: number;
 }
 
 /** Financing knobs. Every structure reads the subset it needs. */
@@ -261,8 +264,22 @@ function operating(d: Deal, price: number, rentMult = 1, vacAdd = 0, expMult = 1
   return { gsi, egi, opex, lines, noi: egi - opex };
 }
 
+/** Fund part of the cash to close with a HELOC draw: interest-only debt instead of your own cash. */
+function applyHeloc(fin: Financing, d: Deal): Financing {
+  const draw = Math.min(Math.max(d.helocDraw ?? 0, 0), Math.max(fin.cashToClose, 0));
+  if (!draw) return fin;
+  const rate = d.helocRatePct ?? 8.5;
+  return {
+    ...fin,
+    loans: [...fin.loans, { name: "HELOC draw (down payment)", lien: "Other property", principal: draw, ratePct: rate, amortYears: 30, ioMonths: 360 }],
+    cashToClose: fin.cashToClose - draw,
+    cashLeftInDeal: fin.cashLeftInDeal !== undefined ? fin.cashLeftInDeal - draw : undefined,
+    notes: [...fin.notes, `$${fmt(draw)} of the cash to close comes from your HELOC at ${rate}% interest-only. It's counted as debt service here.`],
+  };
+}
+
 export function underwrite(id: StructureId, d: Deal, t: Terms, price = d.price, light = false): Result {
-  const fin = finance(id, d, t, price);
+  const fin = applyHeloc(finance(id, d, t, price), d);
   const op = operating(d, price);
   const debtService = fin.loans.reduce((s, l) => s + initialPayment(l), 0);
   const cashFlow = op.noi - debtService;

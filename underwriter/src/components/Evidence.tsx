@@ -271,6 +271,13 @@ export function dealEvidence(k: keyof Deal, x: EvCtx): React.ReactNode {
     case "expenseGrowthPct":
     case "appreciationPct":
       return <p className="ev-note">A conservative long-run assumption, close to inflation. The max offer doesn't depend on it; only the {deal.holdYears}-year return does.</p>;
+    case "helocDraw":
+      return (
+        <p className="ev-note">
+          From your buy box: your cash (after the reserve you keep) goes in first, and the HELOC covers whatever the cash to close still needs, up to your line.
+          It's interest-only at {deal.helocRatePct ?? 8.5}%, about {money(((deal.helocDraw ?? 0) * (deal.helocRatePct ?? 8.5)) / 1200)}/mo, and that payment is counted in this deal's cash flow.
+        </p>
+      );
     case "sellingCostPct":
       return <p className="ev-note">Agent commissions (~5–6%) plus seller closing costs.</p>;
     default:

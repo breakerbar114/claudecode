@@ -131,3 +131,21 @@ export async function getStatus(): Promise<ServerStatus | null> {
     return null;
   }
 }
+
+export interface ScanResponse {
+  area: string;
+  sale: Record<string, unknown>[];
+  rental: Record<string, unknown>[];
+  fetchedAt: string;
+}
+
+export async function scanArea(area: string, keys: Keys, refresh = false): Promise<ScanResponse> {
+  const r = await fetch(`/api/listings?area=${encodeURIComponent(area)}${refresh ? "&refresh=1" : ""}`, { headers: headers(keys) });
+  if (r.status === 401) {
+    location.href = "/login";
+    throw new Error("Signed out. Sign in again.");
+  }
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || `Scan failed (${r.status})`);
+  return j;
+}

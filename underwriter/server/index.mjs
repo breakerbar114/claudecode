@@ -196,6 +196,37 @@ app.get("/api/status", (_req, res) =>
 );
 app.get("/api/rates", async (_req, res) => res.json(await rates()));
 
+// ---------- Market scan: every active for-sale listing + every active rental in an area (2 RentCast calls) ----------
+function areaQuery(area) {
+  const a = String(area || "").trim();
+  if (/^\d{5}$/.test(a)) return { zipCode: a };
+  const m = a.match(/^(.+?),\s*([A-Za-z]{2})$/);
+  if (m) return { city: m[1].trim(), state: m[2].toUpperCase() };
+  return null;
+}
+
+app.get("/api/listings", async (req, res) => {
+  const q = areaQuery(req.query.area);
+  if (!q) return res.status(400).json({ error: 'Enter a 5-digit zip code or "City, ST" (e.g. "Dayton, OH").' });
+  const key = req.get("x-rentcast-key") || process.env.RENTCAST_API_KEY;
+  if (!key) return res.status(400).json({ error: "Scanning listings needs a RentCast key on the server (RENTCAST_API_KEY)." });
+  const params = new URLSearchParams({ ...q, status: "Active", limit: "500" });
+  const ck = `scan:${params}`;
+  const h = { "X-Api-Key": key };
+  const fresh = req.query.refresh === "1";
+  try {
+    if (fresh) delete cache[`rc:sale:${ck}`], delete cache[`rc:rent:${ck}`];
+    const DAY = 1000 * 60 * 60 * 24;
+    const [sale, rental] = await Promise.all([
+      cached(`rc:sale:${ck}`, DAY, () => getJson(`https://api.rentcast.io/v1/listings/sale?${params}`, h)),
+      cached(`rc:rent:${ck}`, DAY, () => getJson(`https://api.rentcast.io/v1/listings/rental/long-term?${params}`, h)),
+    ]);
+    res.json({ area: req.query.area, sale: Array.isArray(sale) ? sale : [], rental: Array.isArray(rental) ? rental : [], fetchedAt: new Date().toISOString() });
+  } catch (e) {
+    res.status(502).json({ error: String(e.message || e) });
+  }
+});
+
 app.get("/api/lookup", async (req, res) => {
   const address = String(req.query.address || "").trim();
   if (address.length < 5) return res.status(400).json({ error: "Enter a full street address" });

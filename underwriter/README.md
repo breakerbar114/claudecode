@@ -13,6 +13,20 @@ npm run dev             # http://localhost:5173  (API on :8787)
 npm run build && npm start   # serves app + API on :8787
 ```
 
+## Find deals
+
+**My buy box** holds what you bring: cash on hand, a reserve you won't touch, a HELOC (limit and rate), hard money access, the loans you qualify for, the creative structures you'd pitch, your targets, and how much negotiation room to allow (default 20%).
+
+**Find deals** scans a zip code or city (2 RentCast calls: every active for-sale listing plus every active rental, reused for 24 h), or imports a free Redfin CSV ("Download All" under any Redfin search). Each listing gets:
+
+- **Rent** from nearby rental comps (same comp engine as the underwriter), or area $/sqft when there are none.
+- **Every way you could buy it**: conventional, DSCR, FHA if you'd live there, BRRRR with hard money when it looks like value-add, and seller finance / subject-to / Morby only when the seller looks motivated. Your cash goes in first and the HELOC covers the rest; the HELOC's interest-only payment counts against cash flow.
+- **Max offer**: the highest price that's fundable with your money and still meets your targets.
+- **Verdict**: works at asking, works with up to X% off (your negotiation room), or hidden with the reason counted.
+- **Signals**: price drops and total cut, days listed vs the area, foreclosure / short sale / bank-owned, relisted, priced below the area's $/sqft, plus warnings (HOA rental rules, high HOA, new-build premium, rent too low for the price). Land, manufactured homes, co-ops and age-restricted listings are excluded.
+
+Redfin's CSV has no price history, so the app remembers prices between imports and records drops itself. One tap carries a listing into the full underwrite with the same rent comps, structure and HELOC draw.
+
 ## Put it on your phone (private)
 
 The hosted claude.ai page can't call outside data services, so live RentCast data needs this app's own server. Deploy it once, then install it on your phone:

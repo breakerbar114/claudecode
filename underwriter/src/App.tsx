@@ -4,7 +4,11 @@ import { PriceCurve, Sensitivity } from "./components/Charts";
 import { OpportunityPanel } from "./components/Opportunity";
 import { RentCompsPanel } from "./components/RentComps";
 import { Unit } from "./components/Slider";
-import { Deal, Result, StructureId, Targets, Terms, fmt, money, maxPrice, scorecard, underwrite } from "./lib/model";
+import { Deal, Result, StructureId, Targets, Terms, fmt, money, scorecard, underwrite } from "./lib/model";
+import { BuyBox } from "./components/BuyBox";
+import { DealFinder } from "./components/DealFinder";
+import { Prefs, deployable, mergePrefs } from "./lib/prefs";
+import { Screened, StrategyFit, maxOfferWithFunds } from "./lib/screen";
 import { STRUCTURES, defaultTerms } from "./lib/structures";
 import { Keys, Lookup, Rates, STATIC, ServerStatus, getRates, getStatus, lookup, store } from "./lib/api";
 import { estimateExistingLoan } from "./lib/estimate";
@@ -23,7 +27,7 @@ const SAMPLE: Deal = {
 };
 const SAMPLE_SUBJECT = { beds: 3, baths: 2, sqft: 1500, yearBuilt: 1995 };
 
-const DEFAULT_TARGETS: Targets = { minCashFlow: 200, minDscr: 1.25, minCoc: 8, useDscr: true, useCoc: false, maxCashLeft: 10000, beatInflation: true, cashHurdle: "inflation", cashPremiumPct: 2 };
+type View = "find" | "underwrite" | "buybox";
 
 type TermsMap = Record<StructureId, Terms>;
 type SubjectFacts = Subject & { yearBuilt?: number };
@@ -66,7 +70,7 @@ const LABELS: Partial<Record<keyof Deal | keyof Terms, string>> = {
   units: "Units", otherIncome: "Other income", hoaMonthly: "HOA", utilitiesMonthly: "Utilities", otherExpMonthly: "Other expenses",
   reassessTaxes: "Tax reassessment", rentGrowthPct: "Rent growth", expenseGrowthPct: "Expense growth", appreciationPct: "Appreciation",
   holdYears: "Hold period", sellingCostPct: "Selling costs", inflationPct: "Inflation", riskFreePct: "Fed rate",
-  taxesAnnualActual: "Tax bill", marketRatePct: "Market rate",
+  taxesAnnualActual: "Tax bill", marketRatePct: "Market rate", helocDraw: "HELOC draw", helocRatePct: "HELOC rate",
 };
 
 type Tab = "checks" | "comps" | "proforma" | "loans" | "projection" | "sensitivity" | "fed" | "sources";
@@ -78,7 +82,14 @@ export default function App() {
   const [termsOv, setTermsOv] = useState<Partial<Record<StructureId, Partial<Terms>>>>(saved?.termsOv ?? {});
   const [loanEst, setLoanEst] = useState<LoanEst>(saved?.loanEst ?? null);
   const [structure, setStructure] = useState<StructureId>(saved?.structure && STRUCTURES.some((s) => s.id === saved.structure) ? saved.structure : "conventional");
-  const [targets, setTargets] = useState<Targets>({ ...DEFAULT_TARGETS, ...store.get<Partial<Targets>>("uw:targets", {}) });
+  // My buy box. Older installs kept targets on their own; fold them in once.
+  const [prefs, setPrefs] = useState<Prefs>(() => {
+    const p = store.get<Partial<Prefs> | null>("uw:prefs", null);
+    return mergePrefs(p ?? { targets: { ...mergePrefs(null).targets, ...store.get<Partial<Targets>>("uw:targets", {}) } });
+  });
+  const targets = prefs.targets;
+  const setTargets = (f: (t: Targets) => Targets) => setPrefs((p) => ({ ...p, targets: f(p.targets) }));
+  const [view, setView] = useState<View>(() => store.get<View>("uw:view", "find"));
   const [macro, setMacro] = useState<Rates | null>(saved?.lookup?.rates ?? null);
   const [data, setData] = useState<Lookup | null>(saved?.lookup ?? null);
   const [address, setAddress] = useState(saved?.address ?? "");
@@ -102,7 +113,8 @@ export default function App() {
     () => store.set("uw:v2", { name: "current", aiDeal, dealOv, termsOv, loanEst, structure, lookup: data, comps, saleComps, subject, address }),
     [aiDeal, dealOv, termsOv, loanEst, structure, data, comps, saleComps, subject, address],
   );
-  useEffect(() => store.set("uw:targets", targets), [targets]);
+  useEffect(() => store.set("uw:prefs", prefs), [prefs]);
+  useEffect(() => store.set("uw:view", view), [view]);
   useEffect(() => store.set("uw:keys", keys), [keys]);
   useEffect(() => store.set("uw:library2", library), [library]);
   // Market data refreshes every load and flows into the AI layer.
@@ -140,20 +152,30 @@ export default function App() {
       }),
     [preRec.units, propState, subject.yearBuilt, data, preRec.marketValue, compResult, saleResult, aiDeal.rent],
   );
-  const aiFull: Deal = useMemo(() => ({ ...aiDeal, ...recPatch(recs) }), [aiDeal, recs]);
-  const deal: Deal = useMemo(() => ({ ...aiFull, ...dealOv }), [aiFull, dealOv]);
+  const aiBase: Deal = useMemo(() => ({ ...aiDeal, ...recPatch(recs) }), [aiDeal, recs]);
 
   const aiTerms: TermsMap = useMemo(() => {
     const t = Object.fromEntries(STRUCTURES.map((s) => [s.id, defaultTerms(s.id, aiDeal.marketRatePct, aiDeal.marketValue)])) as TermsMap;
+    t.brrrr = { ...t.brrrr, hmLtcPct: prefs.hardMoney.ltcPct, hmRatePct: prefs.hardMoney.ratePct, hmPointsPct: prefs.hardMoney.pointsPct };
     if (loanEst && loanEst.balance > 0)
       for (const id of ["subto", "hybrid"] as const) t[id] = { ...t[id], existingBalance: loanEst.balance, existingRatePct: loanEst.ratePct, existingYearsLeft: Math.max(1, Math.round(loanEst.yearsLeft)) };
     return t;
-  }, [aiDeal.marketRatePct, aiDeal.marketValue, loanEst]);
+  }, [aiDeal.marketRatePct, aiDeal.marketValue, loanEst, prefs.hardMoney]);
   const termsBy: TermsMap = useMemo(
     () => Object.fromEntries(STRUCTURES.map((s) => [s.id, { ...aiTerms[s.id], ...(termsOv[s.id] ?? {}) }])) as TermsMap,
     [aiTerms, termsOv],
   );
   const terms = termsBy[structure];
+
+  const funds = deployable(prefs);
+  const aiHeloc = useMemo(() => {
+    if (!prefs.heloc.enabled) return 0;
+    const noHeloc = { ...aiBase, ...dealOv, helocDraw: 0 };
+    const need = underwrite(structure, noHeloc, terms, noHeloc.price, true).financing.cashToClose;
+    return Math.round(Math.min(Math.max(0, need - funds.own), funds.heloc) / 100) * 100;
+  }, [prefs.heloc.enabled, aiBase, dealOv, structure, terms, funds.own, funds.heloc]);
+  const aiFull: Deal = useMemo(() => ({ ...aiBase, helocDraw: aiHeloc, helocRatePct: prefs.heloc.ratePct }), [aiBase, aiHeloc, prefs.heloc.ratePct]);
+  const deal: Deal = useMemo(() => ({ ...aiFull, ...dealOv }), [aiFull, dealOv]);
 
   // Setting a value equal to the AI's drops the override, so "edited" always means "different from the AI".
   const setD = (k: keyof Deal) => (v: number | boolean) =>
@@ -232,17 +254,42 @@ export default function App() {
   // ---------- Results ----------
   const result = useMemo(() => underwrite(structure, deal, terms), [structure, deal, terms]);
   const score = useMemo(() => scorecard(result, deal), [result, deal]);
-  const offers = useMemo(() => STRUCTURES.map((s) => ({ s, ...maxPrice(s.id, deal, termsBy[s.id], targets) })), [deal, termsBy, targets]);
+  const offers = useMemo(() => STRUCTURES.map((s) => ({ s, ...maxOfferWithFunds(s.id, deal, termsBy[s.id], prefs) })), [deal, termsBy, prefs]);
   const current = offers.find((o) => o.s.id === structure)!;
   const aiOffer = useMemo(
-    () => (edits.length ? maxPrice(structure, { ...aiFull, price: deal.price }, aiTerms[structure], targets) : current),
+    () => (edits.length ? maxOfferWithFunds(structure, { ...aiFull, price: deal.price }, aiTerms[structure], prefs) : current),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [edits.length, structure, aiFull, deal.price, aiTerms, targets, current],
+    [edits.length, structure, aiFull, deal.price, aiTerms, prefs, current],
   );
   const targetCF = targets.minCashFlow * deal.units;
   const ref = deal.marketValue || deal.price;
   const info = STRUCTURES.find((s) => s.id === structure)!;
   const sourcesUsed = data ? data.sources.length : 0;
+
+  const market = useMemo(
+    () => ({ marketRatePct: aiDeal.marketRatePct, inflationPct: aiDeal.inflationPct, riskFreePct: aiDeal.riskFreePct }),
+    [aiDeal.marketRatePct, aiDeal.inflationPct, aiDeal.riskFreePct],
+  );
+
+  /** Carry a deal-finder result into the full underwrite: same rent comps, same structure, priced at what works. */
+  const openListing = (s: Screened, f: StrategyFit) => {
+    const l = s.listing;
+    setAddress(l.address);
+    setData(null);
+    setAiDeal({ ...SAMPLE, ...f.deal, price: l.price, marketValue: l.price, arv: f.deal.arv || l.price, helocDraw: undefined, marketRatePct: aiDeal.marketRatePct, inflationPct: aiDeal.inflationPct, riskFreePct: aiDeal.riskFreePct });
+    const offer = f.maxOffer != null ? Math.min(f.maxOffer, l.price) : l.price;
+    setDealOv(offer !== l.price ? { price: offer } : {});
+    setTermsOv({});
+    // The finder's Sub-To assumption about the seller's loan is the AI's, not an edit of yours.
+    setLoanEst(f.structure === "hybrid" || f.structure === "subto" ? { balance: f.terms.existingBalance, ratePct: f.terms.existingRatePct, yearsLeft: f.terms.existingYearsLeft } : null);
+    setComps(s.rent.comps.slice(0, 12));
+    setSaleComps([]);
+    setSubject({ beds: l.beds, baths: l.baths, sqft: l.sqft, yearBuilt: l.yearBuilt });
+    setStructure(f.structure);
+    setView("underwrite");
+    setOpenRow(null);
+    window.scrollTo({ top: 0 });
+  };
 
   const saveDeal = () => {
     const name = data?.address || address.trim() || `Deal ${library.length + 1}`;
@@ -296,11 +343,23 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand"><span className="logo">▲</span> Deal Underwriter</div>
-        <form className="search" onSubmit={runLookup}>
+        <nav className="views" aria-label="Sections">
+          {([
+            ["find", "Find deals", "⌕"],
+            ["underwrite", "Underwrite", "▦"],
+            ["buybox", "My buy box", "$"],
+          ] as [View, string, string][]).map(([id, label, icon]) => (
+            <button key={id} className={view === id ? "active" : ""} aria-current={view === id ? "page" : undefined} onClick={() => { setView(id); window.scrollTo({ top: 0 }); }}>
+              <span className="v-icon" aria-hidden>{icon}</span>
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        {view === "underwrite" && <form className="search" onSubmit={runLookup}>
           <input id="address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Type a property address — e.g. 123 Main St, Columbus, OH 43215" aria-label="Property address" />
           <button type="submit" disabled={loading}>{loading ? "Underwriting…" : STATIC ? "Set address" : "Underwrite"}</button>
-        </form>
-        <div className="top-actions">
+        </form>}
+        {view === "underwrite" && <div className="top-actions">
           <button className="ghost" onClick={saveDeal}>Save</button>
           {library.length > 0 && (
             <select className="ghost" value="" onChange={(e) => { const s = library[+e.target.value]; if (s) loadDeal(s); }} aria-label="Saved deals">
@@ -309,8 +368,12 @@ export default function App() {
             </select>
           )}
           {!STATIC && !status?.rentcast && <button className="ghost" onClick={() => setShowKeys((v) => !v)}>Data keys</button>}
-        </div>
+        </div>}
       </header>
+
+      {view === "find" && <DealFinder prefs={prefs} setPrefs={setPrefs} market={market} keys={keys} hosted={STATIC} onOpen={openListing} />}
+      {view === "buybox" && <BuyBox prefs={prefs} setPrefs={setPrefs} />}
+      {view === "underwrite" && <>
 
       {showKeys && (
         <div className="keys card">
@@ -445,6 +508,13 @@ export default function App() {
             )}
           </AsmGroup>
 
+          {(prefs.heloc.enabled || (deal.helocDraw ?? 0) > 0) && (
+            <AsmGroup title="HELOC" note={<span className="muted small">Your cash goes in first ({money(funds.own)} after reserve); the HELOC covers the rest.</span>}>
+              {dRow("helocDraw", "HELOC used at closing", "$", 0, Math.max(funds.heloc, 100000), 500, "Buy box", undefined)}
+              {dRow("helocRatePct", "HELOC rate", "%", 0, 14, 0.125, "Buy box")}
+            </AsmGroup>
+          )}
+
           <AsmGroup title="Your buy box" collapsed note={<span className="muted small">{money(targets.minCashFlow)}/door{targets.useDscr ? ` · DSCR ${targets.minDscr}` : ""}{targets.useCoc ? ` · CoC ${targets.minCoc}%` : ""}{targets.beatInflation ? " · beats inflation" : ""}</span>}>
             <Assumption id="tg-cf" label="Min cash flow / door / mo" value={targets.minCashFlow} unit="$" min={0} max={1000} step={25} onChange={setTg("minCashFlow")} why="After every expense and reserve." open={openRow === "tg-cf"} onToggle={toggleRow} />
             <AssumptionToggle id="tg-dscr" label={`Require DSCR ≥ ${targets.minDscr}`} value={targets.useDscr} onChange={setTg("useDscr")} open={false} onToggle={toggleRow} />
@@ -520,6 +590,7 @@ export default function App() {
           </div>
         </section>
       </main>
+      </>}
       <footer className="muted small">
         {status?.auth && <a className="footer-logout" href="/logout">Sign out</a>}{" "}
         Estimates only. Before you offer, verify rent with local property managers, taxes with the assessor, insurance with a quote, and any existing loan with the seller's mortgage statement.
